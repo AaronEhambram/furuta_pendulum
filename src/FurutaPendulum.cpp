@@ -117,6 +117,9 @@ void FurutaPendulum::update(const double &motor_torque, const double &arm_distub
                              (k1.pendulum_angular_acceleration + 2.0 * k2.pendulum_angular_acceleration +
                               2.0 * k3.pendulum_angular_acceleration + k4.pendulum_angular_acceleration) /
                              6.0};
+  // Wrap the angles to [-pi, pi]
+  state_new.arm_angle = atan2(sin(state_new.arm_angle), cos(state_new.arm_angle));
+  state_new.pendulum_angle = atan2(sin(state_new.pendulum_angle), cos(state_new.pendulum_angle));
   state_mutex_.lock();
   state_ = state_new;
   state_mutex_.unlock();
