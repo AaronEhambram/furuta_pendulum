@@ -1,6 +1,7 @@
 #include "Controller.hpp"
 #include "FurutaPendulum.hpp"
 #include "Visualizer.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -9,7 +10,8 @@
 #include <thread>
 
 std::atomic<bool> visualizer_running(true);
-
+double maximum_torque = 0.0;
+double maximum_rotation_speed = 0.0;
 void run_controller(Controller &controller)
 {
   while (visualizer_running)
@@ -26,10 +28,11 @@ void run_simulation(FurutaPendulum &pendulum, Controller &controller)
   auto last_time = std::chrono::system_clock::now();
   while (visualizer_running)
   {
-    const double motor_torque = controller.getTorque(); // Use the computed optimal torque
-    const double arm_distubance_torque = 0.0;           // No disturbance for now
-    double pendulum_distubance_torque = 0.0;            // No disturbance for
-    // pendulum_distubance_torque += 0.1 * (static_cast<double>(rand()) / RAND_MAX - 0.5); // Random disturbance torque
+    const double motor_torque =
+        std::clamp(controller.getTorque(), -0.09948 * 5.0, 0.09948 * 5.0); // Use the computed optimal torque
+    const double arm_distubance_torque = 0.0;                              // No disturbance for now
+    double pendulum_distubance_torque = 0.0;                               // No disturbance for
+    pendulum_distubance_torque += 0.1 * (static_cast<double>(rand()) / RAND_MAX - 0.5); // Random disturbance torque
     const auto current_time = std::chrono::system_clock::now();
     const std::chrono::duration<double> elapsed_time_to_last_update = current_time - last_time;
     last_time = current_time;
@@ -37,6 +40,17 @@ void run_simulation(FurutaPendulum &pendulum, Controller &controller)
     {
       pendulum.update(motor_torque, arm_distubance_torque, pendulum_distubance_torque, dt);
     }
+    if (fabs(motor_torque) > maximum_torque)
+    {
+      maximum_torque = fabs(motor_torque);
+    }
+    const double current_rotation_speed = fabs(pendulum.getState().arm_angular_velocity);
+    if (current_rotation_speed > maximum_rotation_speed)
+    {
+      maximum_rotation_speed = current_rotation_speed;
+    }
+    std::cout << "Maximum Torque: " << maximum_torque << " Nm, Maximum Rotation Speed: " << maximum_rotation_speed
+              << " rad/s" << std::endl;
     // sleep for 0.01 seconds to simulate real-time
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
