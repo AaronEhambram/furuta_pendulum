@@ -29,7 +29,7 @@ void run_simulation(FurutaPendulum &pendulum, Controller &controller)
   while (visualizer_running)
   {
     const double motor_torque =
-        std::clamp(controller.getTorque(), -0.09948 * 5.0, 0.09948 * 5.0); // Use the computed optimal torque
+        std::clamp(controller.getTorque(), -0.09948 * 3.0, 0.09948 * 3.0); // Use the computed optimal torque
     const double arm_distubance_torque = 0.0;                              // No disturbance for now
     double pendulum_distubance_torque = 0.0;                               // No disturbance for
     pendulum_distubance_torque += 0.1 * (static_cast<double>(rand()) / RAND_MAX - 0.5); // Random disturbance torque
@@ -58,9 +58,21 @@ void run_simulation(FurutaPendulum &pendulum, Controller &controller)
 
 int main()
 {
-  Parameters params = {
-      0.1,    0.2, 0.2, 0.1, 0.05, 9.81, 0.01, 1e-4, 1e-4, 1e-2, 1e-3, -160.0 / 180.0 * M_PI, 160.0 / 180.0 * M_PI,
-      5000.0, 30.0};
+  Parameters params = {.arm_length = 0.1,
+                       .pendulum_length = 0.2,
+                       .arm_mass = 0.157,
+                       .pendulum_mass = 0.014,
+                       .pendulum_end_mass = 0.089,
+                       .gravity = 9.81,
+                       .center_pillar_inertia = 0.000748,
+                       .arm_viscouse_friction = 1e-4,
+                       .pendulum_viscouse_friction = 1e-4,
+                       .arm_coulomb_friction = 1e-2,
+                       .pendulum_coulomb_friction = 1e-3,
+                       .arm_angle_min = -160.0 / 180.0 * M_PI,
+                       .arm_angle_max = 160.0 / 180.0 * M_PI,
+                       .arm_stop_spring_stiffness = 5.0,
+                       .arm_stop_spring_damping = 3.0};
   FurutaPendulum pendulum(params, {0.0, M_PI, 0.0, 0.0});
   Controller controller(pendulum);
   std::thread controller_thread(run_controller, std::ref(controller));
