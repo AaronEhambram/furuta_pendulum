@@ -136,6 +136,7 @@ float AS5048A::readAngle(uint16_t *raw_out, float *velocity_deg_s) {
         m_last_angle_deg = current_angle_deg;
         m_last_time_us = current_time_us;
         m_last_velocity_deg_s = 0.0f;
+        m_filtered_velocity_deg_s = 0.0f;
         m_is_first_read = false;
     } else {
         // Delta Zeit in Sekunden
@@ -151,7 +152,12 @@ float AS5048A::readAngle(uint16_t *raw_out, float *velocity_deg_s) {
             while (delta_angle < -180.0f) delta_angle += 360.0f;
 
             // Winkelgeschwindigkeit in Grad / Sekunde
-            m_last_velocity_deg_s = delta_angle / dt;
+            float raw_velocity = delta_angle / dt;
+
+            // --- Exponential Moving Average (EMA) Filter ---
+            // Formel: filtered = (alpha * raw) + ((1.0 - alpha) * last_filtered)
+            m_filtered_velocity_deg_s = (m_velocity_alpha * raw_velocity) + ((1.0f - m_velocity_alpha) * m_filtered_velocity_deg_s);
+            m_last_velocity_deg_s = m_filtered_velocity_deg_s;
 
             // Werte für nächsten Aufruf aktualisieren
             m_last_angle_deg = current_angle_deg;

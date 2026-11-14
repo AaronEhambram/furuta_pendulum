@@ -3,8 +3,11 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "as5048a.hpp"
+#include "mcp3008.hpp"
 #include "MotorDriver.hpp"
 #include "ContactSwitch.hpp"
+#include <algorithm>
+#include <atomic>
 
 static const char *TAG = "MAIN";
 
@@ -12,12 +15,9 @@ static const char *TAG = "MAIN";
 #define PIN_MISO GPIO_NUM_19
 #define PIN_MOSI GPIO_NUM_23
 #define PIN_CLK  GPIO_NUM_18
-#define PIN_CS   GPIO_NUM_5
-
-// MotorDriver-Konfiguration
-
-// Instanziierung des Sensors
-AS5048A encoder(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS);
+#define PIN_CS_PENDEL   GPIO_NUM_5
+#define PIN_CS_ARM   GPIO_NUM_4
+#define PIN_CS_MOTOR_CURRENT GPIO_NUM_21
 MotorDriver::Config config = {
         .pin_rpwm = GPIO_NUM_25,
         .pin_lpwm = GPIO_NUM_26,
@@ -33,65 +33,145 @@ MotorDriver::Config config = {
         .timer = LEDC_TIMER_0,
         .ch_r = LEDC_CHANNEL_0,
         .ch_l = LEDC_CHANNEL_1,
-        .pwm_freq_hz = 10000
+        .pwm_freq_hz = 5000
     };
+
+// Instanziierung des Sensors
+AS5048A encoder_pendel(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_PENDEL);
+AS5048A encoder_arm(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_ARM);
 ContactSwitch Switch1(GPIO_NUM_33, 50);
 ContactSwitch Switch2(GPIO_NUM_32, 50);
+MCP3008 current_sensor(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_MOTOR_CURRENT);
+MotorDriver motor(config);
 
-extern "C" void app_main(void) {
+// Logging struct
+struct LogData {
+    std::atomic<float> angle_pendel{};
+    std::atomic<float> pendel_speed_deg_s{};
+    std::atomic<float> angle_arm{};
+    std::atomic<float> arm_speed_deg_s{};
+    std::atomic<float> current{};
+    std::atomic<float> motor_pwm_duty{};
+};
+LogData log_data{};
+
+void init() {
     ESP_LOGI(TAG, "Starte AS5048A Auslesung...");
-
-    if (encoder.begin() != ESP_OK) {
+    if (encoder_pendel.begin() != ESP_OK) {
         ESP_LOGE(TAG, "Sensor Initialisierung fehlgeschlagen!");
         return;
     }
 
-    MotorDriver motor(config);
+    if (encoder_arm.begin() != ESP_OK) {
+        ESP_LOGE(TAG, "Sensor Initialisierung fehlgeschlagen!");
+        return;
+    }
+
+    if (current_sensor.begin() != ESP_OK) {
+        ESP_LOGE(TAG, "MCP3008 Initialisierung fehlgeschlagen!");
+        return;
+    }
+    vTaskDelay(pdMS_TO_TICKS(500));
+    current_sensor.calibrateZeroOffset(0, 5.2f); // Kanal 0, Referenzspannung 5.0V
+    ESP_LOGI(TAG, "Stromsensor Kalibrierung abgeschlossen.");
+
     motor.init();
-    float speed = 0.1f; // Beispiel: 50% Geschwindigkeit vorwärts
-    motor.setSpeed(speed);
+    ESP_LOGI(TAG, "Motor initialisiert.");
 
     Switch1.init();
     Switch2.init();
     ESP_LOGI(TAG, "Kontaktschalter initialisiert.");
+}
+
+void log_task(void *pvParameters) {
+    while (1) {
+        ESP_LOGI(TAG, "Logging: Pendelwinkel: %.2f°, Pendelgeschwindigkeit: %.2f°/s, Armwinkel: %.2f°, Armgeschwindigkeit: %.2f°/s, Motorstrom: %.2f A, Motor PWM: %.2f",
+                 log_data.angle_pendel.load(),
+                 log_data.pendel_speed_deg_s.load(),
+                 log_data.angle_arm.load(),
+                 log_data.arm_speed_deg_s.load(),
+                 log_data.current.load(),
+                 log_data.motor_pwm_duty.load());
+        vTaskDelay(pdMS_TO_TICKS(100)); // Log alle 10Hz
+    }
+}
+
+void control_task(void *pvParameters) {
+    float speed = 0.0f; // Beispiel: 50% Geschwindigkeit vorwärts
+    motor.setSpeed(speed);
+    float target_speed_deg_s = 150.0f; // Zielgeschwindigkeit in Grad pro Sekunde
     bool previously_pressed1 = 0;
     bool previously_pressed2 = 0;
+    float prev_error = 0.0f;
 
     while (1) {
-        uint16_t raw = 0;
+        uint16_t raw_pendel = 0;
+        uint16_t raw_arm = 0;
         float speed_deg_s = 0.0f;
-        float angle = encoder.readAngle(&raw, &speed_deg_s);
+        float speed_arm_deg_s = 0.0f;
+        const float angle_pendel = encoder_pendel.readAngle(&raw_pendel, &speed_arm_deg_s);
+        const float angle_arm = encoder_arm.readAngle(&raw_arm, &speed_deg_s);
+        const float current = current_sensor.readCurrent(0);
+        log_data.angle_pendel = angle_pendel;
+        log_data.pendel_speed_deg_s = speed_arm_deg_s;
+        log_data.angle_arm = angle_arm;
+        log_data.arm_speed_deg_s = speed_deg_s;
+        log_data.current = current;
 
-        ESP_LOGI(TAG, "Winkel RAW: %5u | Grad: %6.2f°", raw, angle);
-        ESP_LOGI(TAG, "Winkelgeschwindigkeit: %6.2f°/s", speed_deg_s);
-        static constexpr float target_speed_deg_s = 100.0f; // Zielgeschwindigkeit in Grad pro Sekunde
-        static constexpr float speed_increment = 0.03f; // Geschwindigkeitserhöhung pro Iteration
-        if(abs(speed_deg_s) < target_speed_deg_s) {
-            speed = speed + (speed<0?-1:1) * speed_increment; // Geschwindigkeit erhöhen
-        }
-        if(abs(speed_deg_s) > target_speed_deg_s) {
-            speed = speed - (speed<0?-1:1) * speed_increment; // Geschwindigkeit verringern
-        }
-        if(speed > 1.0f) speed = 1.0f;
-        if(speed < -1.0f) speed = -1.0f;
+        // Motor PID Controller
+        float error = target_speed_deg_s - speed_deg_s;
+        static float integral = 0.0f;
+        static float derivative = 0.0f;
+        static constexpr float kp = 0.0004f; // Proportionaler Faktor
+        static constexpr float ki = 0.00002f; // Integraler Faktor
+        static constexpr float kd = 0.0f; // Derivativer Faktor
 
-        float current = motor.getStreamCurrentAmperes();
-        //ESP_LOGI("MAIN", "Aktueller Motorstrom: %.2f A", current);
+        integral += error;
+        integral = std::clamp(integral, -0.8f/ki, 0.8f/ki); // Anti-Windup für Integralanteil
+        derivative = error - prev_error;
+        prev_error = error;
+
+        float pwm_duty = kp * error + ki * integral + kd * derivative;
+        pwm_duty = std::clamp(pwm_duty, -1.0f, 1.0f); // Sicherstellen, dass speed im Bereich [-1.0, 1.0] bleibt
+        log_data.motor_pwm_duty = pwm_duty;
 
         if (Switch1.isPressed() && !previously_pressed1) {
             previously_pressed1 = true;
             previously_pressed2 = false;
-            speed = -speed; // Richtung umkehren
-            ESP_LOGI(TAG, "Kontaktschalter 1 gedrückt!");
+            //speed = (speed>0.0)?-speed_start:speed_start; // Geschwindigkeit auf 0 setzen
+            target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
         }
 
         if (Switch2.isPressed() && !previously_pressed2) {
             previously_pressed2 = true;
             previously_pressed1 = false;
-            speed = -speed; // Richtung umkehren
-            ESP_LOGI(TAG, "Kontaktschalter 2 gedrückt!");
+            //speed = (speed>0.0)?-speed_start:speed_start; // Geschwindigkeit auf 0 setzen
+            target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
         }
-        motor.setSpeed(speed);
-        vTaskDelay(pdMS_TO_TICKS(100)); // 10 Hz Intervall
+        motor.setSpeed(pwm_duty);
     }
+}
+
+extern "C" void app_main(void) {
+    init();
+
+    xTaskCreatePinnedToCore(
+        control_task,
+        "control_task",
+        4096,
+        NULL,
+        5,                    // Priorität (hoch)
+        NULL,
+        1                     // Core 1 zuordnen
+    );
+
+    xTaskCreatePinnedToCore(
+        log_task,
+        "log_task",
+        4096,
+        NULL,
+        2,                    // Priorität (niedrig)
+        NULL,
+        0                     // Core 0 zuordnen
+    );
 }
