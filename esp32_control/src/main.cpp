@@ -7,7 +7,7 @@
 #include "MotorDriver.hpp"
 #include "ContactSwitch.hpp"
 #include <algorithm>
-#include <atomic>
+#include <atomic>                                                                                                                                                                                                                                                                                                                                                                                                                              
 
 static const char *TAG = "MAIN";
 
@@ -39,8 +39,8 @@ MotorDriver::Config config = {
 // Instanziierung des Sensors
 AS5048A encoder_pendel(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_PENDEL);
 AS5048A encoder_arm(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_ARM);
-ContactSwitch Switch1(GPIO_NUM_33, 50);
-ContactSwitch Switch2(GPIO_NUM_32, 50);
+ContactSwitch switch_right(GPIO_NUM_33, 50);
+ContactSwitch switch_left(GPIO_NUM_32, 50);
 MCP3008 current_sensor(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_MOTOR_CURRENT);
 MotorDriver motor(config);
 
@@ -78,8 +78,8 @@ void init() {
     motor.init();
     ESP_LOGI(TAG, "Motor initialisiert.");
 
-    Switch1.init();
-    Switch2.init();
+    switch_right.init();
+    switch_left.init();
     ESP_LOGI(TAG, "Kontaktschalter initialisiert.");
 }
 
@@ -99,9 +99,9 @@ void log_task(void *pvParameters) {
 void control_task(void *pvParameters) {
     float speed = 0.0f; // Beispiel: 50% Geschwindigkeit vorwärts
     motor.setSpeed(speed);
-    float target_speed_deg_s = 150.0f; // Zielgeschwindigkeit in Grad pro Sekunde
-    bool previously_pressed1 = 0;
-    bool previously_pressed2 = 0;
+    float target_speed_deg_s = 170.0f; // Zielgeschwindigkeit in Grad pro Sekunde
+    bool previously_pressed_right = 0;
+    bool previously_pressed_left = 0;
     float prev_error = 0.0f;
 
     while (1) {
@@ -135,16 +135,16 @@ void control_task(void *pvParameters) {
         pwm_duty = std::clamp(pwm_duty, -1.0f, 1.0f); // Sicherstellen, dass speed im Bereich [-1.0, 1.0] bleibt
         log_data.motor_pwm_duty = pwm_duty;
 
-        if (Switch1.isPressed() && !previously_pressed1) {
-            previously_pressed1 = true;
-            previously_pressed2 = false;
+        if (switch_right.isPressed() && !previously_pressed_right) {
+            previously_pressed_right = true;
+            previously_pressed_left = false;
             //speed = (speed>0.0)?-speed_start:speed_start; // Geschwindigkeit auf 0 setzen
             target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
         }
 
-        if (Switch2.isPressed() && !previously_pressed2) {
-            previously_pressed2 = true;
-            previously_pressed1 = false;
+        if (switch_left.isPressed() && !previously_pressed_left) {
+            previously_pressed_left = true;
+            previously_pressed_right = false;
             //speed = (speed>0.0)?-speed_start:speed_start; // Geschwindigkeit auf 0 setzen
             target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
         }

@@ -34,7 +34,7 @@ private:
 
     // Filter für die Winkelgeschwindigkeit (EMA)
     float m_filtered_velocity_deg_s = 0.0f;
-    float m_velocity_alpha = 0.1f; // Glättungsfaktor (0.0 = extrem gefiltert/träge, 1.0 = ungefiltert)
+    float m_velocity_alpha = 0.07f; // Glättungsfaktor (0.0 = extrem gefiltert/träge, 1.0 = ungefiltert)
 
     static uint16_t calculateEvenParity(uint16_t value);
     uint16_t transfer(uint16_t command);
