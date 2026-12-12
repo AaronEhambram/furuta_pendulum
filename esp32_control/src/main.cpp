@@ -23,13 +23,6 @@ MotorDriver::Config config = {
         .pin_lpwm = GPIO_NUM_26,
         .pin_r_en = GPIO_NUM_27,
         .pin_l_en = GPIO_NUM_14,
-        .pin_r_is = GPIO_NUM_34,
-        .pin_l_is = GPIO_NUM_35,
-        
-        .adc_unit = ADC_UNIT_1,
-        .adc_ch_r = ADC_CHANNEL_6, // GPIO34 entspricht ADC1_CH6
-        .adc_ch_l = ADC_CHANNEL_7, // GPIO35 entspricht ADC1_CH7
-        
         .timer = LEDC_TIMER_0,
         .ch_r = LEDC_CHANNEL_0,
         .ch_l = LEDC_CHANNEL_1,
@@ -98,11 +91,10 @@ void log_task(void *pvParameters) {
 
 void control_task(void *pvParameters) {
     float speed = 0.0f; // Beispiel: 50% Geschwindigkeit vorwärts
-    motor.setSpeed(speed);
+    motor.setVelocity(speed, 0.0f);
     float target_speed_deg_s = 170.0f; // Zielgeschwindigkeit in Grad pro Sekunde
     bool previously_pressed_right = 0;
     bool previously_pressed_left = 0;
-    float prev_error = 0.0f;
 
     while (1) {
         uint16_t raw_pendel = 0;
@@ -118,37 +110,19 @@ void control_task(void *pvParameters) {
         log_data.arm_speed_deg_s = speed_deg_s;
         log_data.current = current;
 
-        // Motor PID Controller
-        float error = target_speed_deg_s - speed_deg_s;
-        static float integral = 0.0f;
-        static float derivative = 0.0f;
-        static constexpr float kp = 0.0004f; // Proportionaler Faktor
-        static constexpr float ki = 0.00002f; // Integraler Faktor
-        static constexpr float kd = 0.0f; // Derivativer Faktor
-
-        integral += error;
-        integral = std::clamp(integral, -0.8f/ki, 0.8f/ki); // Anti-Windup für Integralanteil
-        derivative = error - prev_error;
-        prev_error = error;
-
-        float pwm_duty = kp * error + ki * integral + kd * derivative;
-        pwm_duty = std::clamp(pwm_duty, -1.0f, 1.0f); // Sicherstellen, dass speed im Bereich [-1.0, 1.0] bleibt
-        log_data.motor_pwm_duty = pwm_duty;
-
         if (switch_right.isPressed() && !previously_pressed_right) {
             previously_pressed_right = true;
             previously_pressed_left = false;
-            //speed = (speed>0.0)?-speed_start:speed_start; // Geschwindigkeit auf 0 setzen
             target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
         }
 
         if (switch_left.isPressed() && !previously_pressed_left) {
             previously_pressed_left = true;
             previously_pressed_right = false;
-            //speed = (speed>0.0)?-speed_start:speed_start; // Geschwindigkeit auf 0 setzen
             target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
         }
-        motor.setSpeed(pwm_duty);
+        motor.setVelocity(target_speed_deg_s, speed_deg_s);
+        log_data.motor_pwm_duty = motor.getPwmDuty();
     }
 }
 

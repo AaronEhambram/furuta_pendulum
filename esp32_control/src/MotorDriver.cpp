@@ -1,18 +1,15 @@
 #include "MotorDriver.hpp"
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include <algorithm>
 #include <cmath>
 
 static const char* TAG = "MotorDriver";
 
 MotorDriver::MotorDriver(const Config& config) 
-    : config_(config), adc_handle_(nullptr) {}
+    : config_(config) {}
 
-MotorDriver::~MotorDriver() {
-    if (adc_handle_) {
-        adc_oneshot_del_unit(adc_handle_);
-    }
-}
+MotorDriver::~MotorDriver() {}
 
 esp_err_t MotorDriver::init() {
     // 1. Enable-Pins konfigurieren
@@ -69,41 +66,27 @@ esp_err_t MotorDriver::init() {
     };
     ESP_ERROR_CHECK(ledc_channel_config(&ledc_ch_l));
 
-    // 3. ADC Oneshot Unit initialisieren
-    adc_oneshot_unit_init_cfg_t init_config1 = {
-        .unit_id = config_.adc_unit,
-        .clk_src = ADC_RTC_CLK_SRC_DEFAULT,
-        .ulp_mode = ADC_ULP_MODE_DISABLE
-    };
-    ESP_ERROR_CHECK(adc_oneshot_new_unit(&init_config1, &adc_handle_));
-
-    adc_oneshot_chan_cfg_t chan_config = {
-        .atten = ADC_ATTEN_DB_12, // 0 - 3.3V Messbereich
-        .bitwidth = ADC_BITWIDTH_12,
-    };
-    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle_, config_.adc_ch_r, &chan_config));
-    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle_, config_.adc_ch_l, &chan_config));
-
     ESP_LOGI(TAG, "MotorDriver erfolgreich initialisiert.");
     return ESP_OK;
 }
 
-esp_err_t MotorDriver::setSpeed(float speed) {
+esp_err_t MotorDriver::setPwm(float pwm) {
     // Sichern gegen Überschreitung
-    if (speed > 1.0f) speed = 1.0f;
-    if (speed < -1.0f) speed = -1.0f;
+    if (pwm > 1.0f) pwm = 1.0f;
+    if (pwm < -1.0f) pwm = -1.0f;
 
     // 10-Bit Duty-Cycle: 0 bis 1023
-    uint32_t duty = static_cast<uint32_t>(std::abs(speed) * 1023.0f);
+    pwm_duty_ = pwm;
+    uint32_t duty = static_cast<uint32_t>(std::abs(pwm) * 1023.0f);
 
-    if (speed > 0.0f) {
+    if (pwm > 0.0f) {
         // Vorwärts
         ledc_set_duty(LEDC_LOW_SPEED_MODE, config_.ch_r, duty);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, config_.ch_r);
         
         ledc_set_duty(LEDC_LOW_SPEED_MODE, config_.ch_l, 0);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, config_.ch_l);
-    } else if (speed < 0.0f) {
+    } else if (pwm < 0.0f) {
         // Rückwärts
         ledc_set_duty(LEDC_LOW_SPEED_MODE, config_.ch_r, 0);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, config_.ch_r);
@@ -122,25 +105,28 @@ esp_err_t MotorDriver::setSpeed(float speed) {
     return ESP_OK;
 }
 
-float MotorDriver::getStreamCurrentAmperes() {
-    int raw_r = 0, raw_l = 0;
-    
-    // ADC Werte einlesen
-    adc_oneshot_read(adc_handle_, config_.adc_ch_r, &raw_r);
-    adc_oneshot_read(adc_handle_, config_.adc_ch_l, &raw_l);
+esp_err_t MotorDriver::setVelocity(const float& target_velocity_deg_s, const float& current_velocity_deg_s)
+{
+    // Motor PID Controller
+    const float error = target_velocity_deg_s - current_velocity_deg_s;
 
-    // Umrechnung ADC-Raw (0-4095) in Spannung an Pin (0-3.3V)
-    float voltage_r = (raw_r / 4095.0f) * 3.3f * VOLTAGE_DIVIDER_FACTOR;
-    float voltage_l = (raw_l / 4095.0f) * 3.3f * VOLTAGE_DIVIDER_FACTOR;
+    integral_error_vel_ += error;
+    integral_error_vel_ = std::clamp(integral_error_vel_, -0.8f/ki_vel_, 0.8f/ki_vel_); // Anti-Windup für Integralanteil
+    derivative_error_vel_ = error - prev_velocity_error_;
+    prev_velocity_error_ = error;
 
-    // I_motor = (V_is / R_is) * K_is
-    float current_r = (voltage_r / R_IS_OHM) * K_IS;
-    float current_l = (voltage_l / R_IS_OHM) * K_IS;
+    float pwm_duty = kp_vel_ * error + ki_vel_ * integral_error_vel_ + kd_vel_ * derivative_error_vel_;
+    pwm_duty = std::clamp(pwm_duty, -1.0f, 1.0f); // Sicherstellen, dass speed im Bereich [-1.0, 1.0] bleibt
 
-    // Vorzeichen anhand des größeren Pegels bestimmen
-    if (current_r >= current_l) {
-        return current_r;
-    } else {
-        return -current_l;
-    }
+    // Sichern gegen Überschreitung
+    if (pwm_duty > 1.0f) pwm_duty = 1.0f;
+    if (pwm_duty < -1.0f) pwm_duty = -1.0f;
+
+    // 10-Bit Duty-Cycle: 0 bis 1023
+    pwm_duty_ = pwm_duty;
+    return setPwm(pwm_duty);
+}
+
+float MotorDriver::getPwmDuty() {
+    return pwm_duty_;
 }
