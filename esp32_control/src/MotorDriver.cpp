@@ -107,7 +107,7 @@ esp_err_t MotorDriver::setPwm(float pwm) {
 
 esp_err_t MotorDriver::setVelocity(const float& target_velocity_deg_s, const float& current_velocity_deg_s)
 {
-    // Motor PID Controller
+    // Velocity PID Controller
     const float error = target_velocity_deg_s - current_velocity_deg_s;
 
     integral_error_vel_ += error;
@@ -125,6 +125,32 @@ esp_err_t MotorDriver::setVelocity(const float& target_velocity_deg_s, const flo
     // 10-Bit Duty-Cycle: 0 bis 1023
     pwm_duty_ = pwm_duty;
     return setPwm(pwm_duty);
+}
+
+esp_err_t MotorDriver::setCurrent(const float& target_current, const float& current) {
+    // Current PID COntroller
+    const float error = target_current - current; // current has negative sign!
+    integral_error_current_ += error;
+    integral_error_current_ = std::clamp(integral_error_current_, -1.0f/ki_current_, 1.0f/ki_current_); // Anti-Windup für Integralanteil
+    derivative_error_current_ = error - prev_current_error_;
+    prev_current_error_ = error;
+
+    float pwm_duty = -(kp_current_ * error + ki_current_ * integral_error_current_ + kd_current_ * derivative_error_current_);
+    pwm_duty = std::clamp(pwm_duty, -1.0f, 1.0f); // Sicherstellen, dass speed im Bereich [-1.0, 1.0] bleibt
+
+    // Sichern gegen Überschreitung
+    if (pwm_duty > 1.0f) pwm_duty = 1.0f;
+    if (pwm_duty < -1.0f) pwm_duty = -1.0f;
+
+    // 10-Bit Duty-Cycle: 0 bis 1023
+    pwm_duty_ = pwm_duty;
+    return setPwm(pwm_duty);
+}
+
+esp_err_t MotorDriver::setTorque(const float& target_torque, const float& current)
+{
+    const float target_current = -target_torque / motor_constant_;
+    return setCurrent(target_current, current);
 }
 
 float MotorDriver::getPwmDuty() {

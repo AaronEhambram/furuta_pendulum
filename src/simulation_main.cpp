@@ -28,10 +28,9 @@ void run_simulation(FurutaPendulum &pendulum, Controller &controller)
   auto last_time = std::chrono::system_clock::now();
   while (visualizer_running)
   {
-    const double motor_torque =
-        std::clamp(controller.getTorque(), -0.09948 * 3.0, 0.09948 * 3.0); // Use the computed optimal torque
-    const double arm_distubance_torque = 0.0;                              // No disturbance for now
-    double pendulum_distubance_torque = 0.0;                               // No disturbance for
+    const double motor_torque = std::clamp(controller.getTorque(), -0.34, 0.34); // Use the computed optimal torque
+    const double arm_distubance_torque = 0.0;                                    // No disturbance for now
+    double pendulum_distubance_torque = 0.0;                                     // No disturbance for
     pendulum_distubance_torque += 0.1 * (static_cast<double>(rand()) / RAND_MAX - 0.5); // Random disturbance torque
     const auto current_time = std::chrono::system_clock::now();
     const std::chrono::duration<double> elapsed_time_to_last_update = current_time - last_time;

@@ -28,6 +28,8 @@ public:
     // Setting functions
     esp_err_t setPwm(float pwm);
     esp_err_t setVelocity(const float& target_velocity_deg_s, const float& current_velocity_deg_s);
+    esp_err_t setCurrent(const float& target_current, const float& current);
+    esp_err_t setTorque(const float& target_torque, const float& current);
 
     // Getting functions
     float getPwmDuty();
@@ -43,6 +45,17 @@ private:
     static constexpr float ki_vel_ = 0.00002f; // Integraler Faktor
     static constexpr float kd_vel_ = 0.0f; // Derivativer Faktor
 
-    // current pwm duty
+    // current PID controller
+    float prev_current_error_ = 0.0f;
+    float integral_error_current_ = 0.0f;
+    float derivative_error_current_ = 0.0f;
+    static constexpr float kp_current_ = 0.14f; // Proportionaler Faktor
+    static constexpr float ki_current_ = 0.004f; // Integraler Faktor
+    static constexpr float kd_current_ = 0.0f; // Derivativer Faktor
+
+    // pwm duty
     float pwm_duty_ = 0.0f;
+
+    // Motor constant
+    static constexpr float motor_constant_ = 0.01378778281f;
 };

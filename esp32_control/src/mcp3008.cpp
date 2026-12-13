@@ -103,6 +103,7 @@ float MCP3008::readCurrent(uint8_t channel, float vref, float sensitivity) {
     
     // Strom in Ampere berechnen (Differenz zum kalibrierten Nullpunkt geteilt durch Empfindlichkeit)
     float current = (voltage - m_zero_current_voltage) / sensitivity;
+    filtered_current_ = alpha_current_ * current + (1.0f - alpha_current_) * filtered_current_;
     
-    return current;
+    return filtered_current_;
 }
