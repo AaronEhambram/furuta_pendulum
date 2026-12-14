@@ -1,6 +1,9 @@
 #include "as5048a.hpp"
 #include <cstring>
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "math.h"
 
 static const char *TAG = "AS5048A";
 
@@ -18,12 +21,12 @@ AS5048A::~AS5048A() {
 }
 
 uint16_t AS5048A::calculateEvenParity(uint16_t value) {
-    uint16_t parity = 0;
-    while (value) {
-        parity ^= (value & 1);
-        value >>= 1;
-    }
-    return parity;
+    uint16_t v = value & 0x7FFFU;
+    v ^= v >> 8;
+    v ^= v >> 4;
+    v ^= v >> 2;
+    v ^= v >> 1;
+    return v & 1U;
 }
 
 esp_err_t AS5048A::begin(uint32_t clock_speed_hz) {
@@ -102,6 +105,15 @@ uint16_t AS5048A::clearError() {
     return transfer(AS5048A_REG_NOP);
 }
 
+static inline float wrapTo180(float angle_deg) {
+    if (angle_deg > 180.0f) {
+        angle_deg -= 360.0f;
+    } else if (angle_deg < -180.0f) {
+        angle_deg += 360.0f;
+    }
+    return angle_deg;
+}
+
 float AS5048A::readAngle(uint16_t *raw_out, float *velocity_deg_s) {
     // 1. SPI Read Anforderung senden
     transfer(AS5048A_REG_ANGLE);
@@ -128,8 +140,9 @@ float AS5048A::readAngle(uint16_t *raw_out, float *velocity_deg_s) {
     uint16_t raw = response & 0x3FFF;
     if (raw_out) *raw_out = raw;
 
-    // Umrechnung RAW in Grad (0 .. 360°)
-    float current_angle_deg = (float)raw * (360.0f / 16384.0f);
+    // Umrechnung RAW in Grad (-180° .. 180°)
+    const float sensor_deg = static_cast<float>(raw) * DEG_PER_TICK;
+    const float current_angle_deg = wrapTo180(sensor_deg - m_jump_reference_angle_ - 180.0f);
 
     // Geschwindigkeitsberechnung (nur ab der zweiten Messung gültig)
     if (m_is_first_read) {
@@ -170,4 +183,49 @@ float AS5048A::readAngle(uint16_t *raw_out, float *velocity_deg_s) {
     }
 
     return current_angle_deg;
+}
+
+void AS5048A::setAngleJumpReference(std::optional<float> angle) {
+    int64_t stable_since_us = 0;
+    bool has_stable_start = false;
+
+    if (angle.has_value()) {
+        m_jump_reference_angle_ = angle.value();
+        m_is_first_read = true;
+        is_referenced = true;
+        return;
+    }
+
+    while (!is_referenced) {
+        uint16_t raw_angle = 0;
+        float velocity = 0.0f;
+        readAngle(&raw_angle, &velocity);
+
+        const int64_t now_us = esp_timer_get_time();
+
+        // Prüfen, ob Geschwindigkeit unter 10.0 °/s (Betrag, also vorwärts & rückwärts) liegt
+        if (fabsf(velocity) < 10.0f) {
+            if (!has_stable_start) {
+                stable_since_us = now_us;
+                has_stable_start = true;
+            }
+
+            // 1 Sekunde (1.000.000 µs) ununterbrochen unter dem Schwellwert?
+            if ((now_us - stable_since_us) >= hold_duration_us_) {
+                m_jump_reference_angle_ = static_cast<float>(raw_angle) * DEG_PER_TICK;
+                is_referenced = true;
+                m_is_first_read = true;
+                return;
+            }
+        } else {
+            // Sobald der Schwellwert überschritten wird, Zeitmessung neu starten
+            has_stable_start = false;
+            stable_since_us = 0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+bool AS5048A::isReferenced() const {
+    return is_referenced;
 }

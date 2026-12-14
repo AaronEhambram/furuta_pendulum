@@ -27,6 +27,7 @@ public:
     
     // Setting functions
     esp_err_t setPwm(float pwm);
+    esp_err_t setAngle(const float& target_angle, const float& current_angle, const float& current_velocity_deg_s, const float& max_velocity_deg_s);
     esp_err_t setVelocity(const float& target_velocity_deg_s, const float& current_velocity_deg_s);
     esp_err_t setCurrent(const float& target_current, const float& current);
     esp_err_t setTorque(const float& target_torque, const float& current);
@@ -36,6 +37,9 @@ public:
 
 private:
     Config config_;
+
+    // angle P controller
+    static constexpr float kp_angle_ = 3.0f; // Proportionaler Faktor
 
     // velocity PID controller
     float prev_velocity_error_ = 0.0f;

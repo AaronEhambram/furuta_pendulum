@@ -127,6 +127,16 @@ esp_err_t MotorDriver::setVelocity(const float& target_velocity_deg_s, const flo
     return setPwm(pwm_duty);
 }
 
+esp_err_t MotorDriver::setAngle(const float& target_angle, const float& current_angle, const float& current_velocity_deg_s, const float& max_velocity_deg_s) {
+    // Angle P Controller
+    const float error = target_angle - current_angle;
+
+    float target_velocity = kp_angle_ * error;
+    target_velocity = std::clamp(target_velocity, -max_velocity_deg_s, max_velocity_deg_s);
+
+    return setVelocity(target_velocity, current_velocity_deg_s);
+}
+
 esp_err_t MotorDriver::setCurrent(const float& target_current, const float& current) {
     // Current PID COntroller
     const float error = target_current - current; // current has negative sign!

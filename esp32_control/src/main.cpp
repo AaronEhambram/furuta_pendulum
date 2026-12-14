@@ -7,7 +7,9 @@
 #include "MotorDriver.hpp"
 #include "ContactSwitch.hpp"
 #include <algorithm>
-#include <atomic>                                                                                                                                                                                                                                                                                                                                                                                                                              
+#include <atomic>
+#include "states.hpp"
+#include <math.h>
 
 static const char *TAG = "MAIN";
 
@@ -32,8 +34,8 @@ MotorDriver::Config config = {
 // Instanziierung des Sensors
 AS5048A encoder_pendel(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_PENDEL);
 AS5048A encoder_arm(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_ARM);
-ContactSwitch switch_right(GPIO_NUM_33, 50);
-ContactSwitch switch_left(GPIO_NUM_32, 50);
+ContactSwitch switch_left(GPIO_NUM_33, 50);
+ContactSwitch switch_right(GPIO_NUM_32, 50);
 MCP3008 current_sensor(PIN_MISO, PIN_MOSI, PIN_CLK, PIN_CS_MOTOR_CURRENT);
 MotorDriver motor(config);
 
@@ -45,8 +47,12 @@ struct LogData {
     std::atomic<float> arm_speed_deg_s{};
     std::atomic<float> current{};
     std::atomic<float> motor_pwm_duty{};
+    std::atomic<State> state{};
 };
 LogData log_data{};
+
+// Zustandsmaschine
+State current_state = State::Referencing;
 
 void init() {
     ESP_LOGI(TAG, "Starte AS5048A Auslesung...");
@@ -78,51 +84,96 @@ void init() {
 
 void log_task(void *pvParameters) {
     while (1) {
-        ESP_LOGI(TAG, "Logging: Pendelwinkel: %.2f°, Pendelgeschwindigkeit: %.2f°/s, Armwinkel: %.2f°, Armgeschwindigkeit: %.2f°/s, Motorstrom: %.2f A, Motor PWM: %.2f",
+        ESP_LOGI(TAG, "Logging: Pendelwinkel: %.2f°, Pendelgeschwindigkeit: %.2f°/s, Armwinkel: %.2f°, Armgeschwindigkeit: %.2f°/s, Motorstrom: %.2f A, Motor PWM: %.2f, Zustand: %s",
                  log_data.angle_pendel.load(),
                  log_data.pendel_speed_deg_s.load(),
                  log_data.angle_arm.load(),
                  log_data.arm_speed_deg_s.load(),
                  log_data.current.load(),
-                 log_data.motor_pwm_duty.load());
+                 log_data.motor_pwm_duty.load(),
+                 toString(log_data.state.load()));
         vTaskDelay(pdMS_TO_TICKS(100)); // Log alle 10Hz
     }
 }
 
-void control_task(void *pvParameters) {
-    float speed = 0.0f; // Beispiel: 50% Geschwindigkeit vorwärts
-    motor.setVelocity(speed, 0.0f);
-    float target_speed_deg_s = 170.0f; // Zielgeschwindigkeit in Grad pro Sekunde
-    bool previously_pressed_right = 0;
-    bool previously_pressed_left = 0;
+float right_arm_angle = 0.0f;
+float left_arm_angle = 0.0f;
+bool pressed_right = false;
+bool pressed_left = false;
+bool start_position_reached = false;
+State run_refrencing(const float& speed_arm_deg_s, const float& angle_arm) {
+    // referenziere Pendel
+    if(!encoder_pendel.isReferenced())
+    {
+        encoder_pendel.setAngleJumpReference();
+    }
+    // referenziere arm
+    if(!pressed_right && !pressed_left && !encoder_arm.isReferenced())
+    {
+        motor.setVelocity(170.0f, speed_arm_deg_s);
+        if (switch_right.isPressed()) {
+            pressed_right = true;
+            right_arm_angle = angle_arm;
+        }
+    }
+    if(pressed_right && !pressed_left)
+    {
+        motor.setVelocity(-170.0f, speed_arm_deg_s);
+        if (switch_left.isPressed()) {
+            pressed_left = true;
+            left_arm_angle = angle_arm;
+        }
+    }
+    if(pressed_right && pressed_left && !encoder_arm.isReferenced())
+    {
+        float mid_angle = (right_arm_angle + left_arm_angle) / 2.0f + 180.0f;
+        encoder_arm.setAngleJumpReference(mid_angle);
+    }
 
+    if(pressed_right && pressed_left && encoder_arm.isReferenced() && encoder_pendel.isReferenced())
+    {
+        if(start_position_reached)
+        {
+            motor.setPwm(0.0f);
+            return State::SwingUp;
+        }
+        motor.setAngle(0.0f, angle_arm, speed_arm_deg_s, 170.0f);
+        if(fabs(angle_arm) < 1.0f) {
+            start_position_reached = true;
+        }
+    }
+    return State::Referencing;
+}
+
+void control_task(void *pvParameters) {
+    motor.setPwm(0.0f);
     while (1) {
         uint16_t raw_pendel = 0;
         uint16_t raw_arm = 0;
-        float speed_deg_s = 0.0f;
+        float speed_pendel_deg_s = 0.0f;
         float speed_arm_deg_s = 0.0f;
-        const float angle_pendel = encoder_pendel.readAngle(&raw_pendel, &speed_arm_deg_s);
-        const float angle_arm = encoder_arm.readAngle(&raw_arm, &speed_deg_s);
+        const float angle_pendel = encoder_pendel.readAngle(&raw_pendel, &speed_pendel_deg_s);
+        const float angle_arm = encoder_arm.readAngle(&raw_arm, &speed_arm_deg_s);
         const float current = current_sensor.readCurrent(0);
         log_data.angle_pendel = angle_pendel;
-        log_data.pendel_speed_deg_s = speed_arm_deg_s;
+        log_data.pendel_speed_deg_s = speed_pendel_deg_s;
         log_data.angle_arm = angle_arm;
-        log_data.arm_speed_deg_s = speed_deg_s;
+        log_data.arm_speed_deg_s = speed_arm_deg_s;
         log_data.current = current;
 
-        if (switch_right.isPressed() && !previously_pressed_right) {
-            previously_pressed_right = true;
-            previously_pressed_left = false;
-            target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
+        switch (current_state) {
+            case State::Referencing:
+                current_state = run_refrencing(speed_arm_deg_s, angle_arm);
+                break;
+            case State::SwingUp:
+                // Logik für Swing-Up
+                break;
+            case State::Balancing:
+                // Logik für Balancing
+                break;
         }
-
-        if (switch_left.isPressed() && !previously_pressed_left) {
-            previously_pressed_left = true;
-            previously_pressed_right = false;
-            target_speed_deg_s = -target_speed_deg_s; // Richtung umkehren
-        }
-        motor.setVelocity(target_speed_deg_s, speed_deg_s);
         log_data.motor_pwm_duty = motor.getPwmDuty();
+        log_data.state = current_state;
     }
 }
 

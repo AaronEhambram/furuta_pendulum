@@ -5,6 +5,7 @@
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_timer.h"
+#include <optional>
 
 class AS5048A {
 public:
@@ -17,6 +18,11 @@ public:
 
     // Liest den aktuellen Winkel aus (RAW 14-Bit und/oder Grad 0-360°)
     float readAngle(uint16_t *raw_out = nullptr, float *velocity_deg_s = nullptr);
+
+    // Set the angle jump reference
+    void setAngleJumpReference(std::optional<float> angle = std::nullopt);
+
+    bool isReferenced() const;
 
 private:
     gpio_num_t m_miso;
@@ -36,9 +42,17 @@ private:
     float m_filtered_velocity_deg_s = 0.0f;
     float m_velocity_alpha = 0.07f; // Glättungsfaktor (0.0 = extrem gefiltert/träge, 1.0 = ungefiltert)
 
+    // reference angle
+    float m_jump_reference_angle_ = 0.0f;
+    bool is_referenced = false;
+
     static uint16_t calculateEvenParity(uint16_t value);
     uint16_t transfer(uint16_t command);
     uint16_t clearError();
+
+    // constants
+    static constexpr float DEG_PER_TICK = 360.0f / 16384.0f;
+    static constexpr int64_t hold_duration_us_ = static_cast<int64_t>(1000) * 1000LL; // 1s hold time
 };
 
 #endif // AS5048A_HPP
