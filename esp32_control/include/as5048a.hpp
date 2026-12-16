@@ -20,7 +20,7 @@ public:
     float readAngle(uint16_t *raw_out = nullptr, float *velocity_deg_s = nullptr);
 
     // Set the angle jump reference
-    void setAngleJumpReference(std::optional<float> angle = std::nullopt);
+    void setAngleJumpReference(std::optional<float> ref_angle = std::nullopt, const float& angle = 0.0f, const float& velocity = 0.0f);
 
     bool isReferenced() const;
 
@@ -45,6 +45,8 @@ private:
     // reference angle
     float m_jump_reference_angle_ = 0.0f;
     bool is_referenced = false;
+    int64_t stable_since_us = 0;
+    bool has_stable_start = false;
 
     static uint16_t calculateEvenParity(uint16_t value);
     uint16_t transfer(uint16_t command);

@@ -107,11 +107,12 @@ float left_arm_angle = 0.0f;
 bool pressed_right = false;
 bool pressed_left = false;
 bool start_position_reached = false;
-State run_refrencing(const float& speed_arm_deg_s, const float& angle_arm) {
+State run_refrencing(const float& angle_arm, const float& angle_pendel, const float& speed_arm_deg_s, const float& speed_pendel_deg_s) {
     // referenziere Pendel
     if(!encoder_pendel.isReferenced())
     {
-        encoder_pendel.setAngleJumpReference();
+        encoder_pendel.setAngleJumpReference(std::nullopt, angle_pendel, speed_pendel_deg_s);
+        return State::Referencing;
     }
     // referenziere arm
     if(!pressed_right && !pressed_left && !encoder_arm.isReferenced())
@@ -133,7 +134,7 @@ State run_refrencing(const float& speed_arm_deg_s, const float& angle_arm) {
     if(pressed_right && pressed_left && !encoder_arm.isReferenced())
     {
         float mid_angle = (right_arm_angle + left_arm_angle) / 2.0f + 180.0f;
-        encoder_arm.setAngleJumpReference(mid_angle);
+        encoder_arm.setAngleJumpReference(mid_angle, angle_arm, speed_arm_deg_s);
     }
 
     if(pressed_right && pressed_left && encoder_arm.isReferenced() && encoder_pendel.isReferenced())
@@ -252,6 +253,8 @@ State run_balancing(const float& angle_arm, const float& angle_pendel, const flo
 
 void control_task(void *pvParameters) {
     motor.setPwm(0.0f);
+    TickType_t last_wake_time = xTaskGetTickCount();
+    const TickType_t period_ticks = pdMS_TO_TICKS(5); // 5 ms Zykluszeit
     while (1) {
         uint16_t raw_pendel = 0;
         uint16_t raw_arm = 0;
@@ -268,8 +271,7 @@ void control_task(void *pvParameters) {
 
         switch (current_state) {
             case State::Referencing:
-                current_state = run_refrencing(speed_arm_deg_s, angle_arm);
-                //current_state = current_test(angle_arm, current);
+                current_state = run_refrencing(angle_arm, angle_pendel, speed_arm_deg_s, speed_pendel_deg_s);
                 break;
             case State::SwingUp:
                 current_state = run_swing_up(angle_arm, angle_pendel, speed_arm_deg_s, speed_pendel_deg_s, current);
@@ -280,6 +282,7 @@ void control_task(void *pvParameters) {
         }
         log_data.motor_pwm_duty = motor.getPwmDuty();
         log_data.state = current_state;
+        vTaskDelayUntil(&last_wake_time, period_ticks);
     }
 }
 

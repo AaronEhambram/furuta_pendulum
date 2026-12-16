@@ -159,10 +159,7 @@ float AS5048A::readAngle(uint16_t *raw_out, float *velocity_deg_s) {
         if (dt > 0.000001f) {
             // Delta Winkel berechnen
             float delta_angle = current_angle_deg - m_last_angle_deg;
-
-            // --- ANGLE WRAPPING (Abbildung auf -180° bis +180°) ---
-            while (delta_angle > 180.0f)  delta_angle -= 360.0f;
-            while (delta_angle < -180.0f) delta_angle += 360.0f;
+            delta_angle = wrapTo180(delta_angle);
 
             // Winkelgeschwindigkeit in Grad / Sekunde
             float raw_velocity = delta_angle / dt;
@@ -185,44 +182,35 @@ float AS5048A::readAngle(uint16_t *raw_out, float *velocity_deg_s) {
     return current_angle_deg;
 }
 
-void AS5048A::setAngleJumpReference(std::optional<float> angle) {
-    int64_t stable_since_us = 0;
-    bool has_stable_start = false;
-
-    if (angle.has_value()) {
-        m_jump_reference_angle_ = angle.value();
+void AS5048A::setAngleJumpReference(std::optional<float> ref_angle, const float& angle, const float& velocity) {
+    
+    if (ref_angle.has_value()) {
+        m_jump_reference_angle_ = ref_angle.value();
         m_is_first_read = true;
         is_referenced = true;
         return;
     }
 
-    while (!is_referenced) {
-        uint16_t raw_angle = 0;
-        float velocity = 0.0f;
-        readAngle(&raw_angle, &velocity);
+    const int64_t now_us = esp_timer_get_time();
 
-        const int64_t now_us = esp_timer_get_time();
-
-        // Prüfen, ob Geschwindigkeit unter 10.0 °/s (Betrag, also vorwärts & rückwärts) liegt
-        if (fabsf(velocity) < 10.0f) {
-            if (!has_stable_start) {
-                stable_since_us = now_us;
-                has_stable_start = true;
-            }
-
-            // 1 Sekunde (1.000.000 µs) ununterbrochen unter dem Schwellwert?
-            if ((now_us - stable_since_us) >= hold_duration_us_) {
-                m_jump_reference_angle_ = static_cast<float>(raw_angle) * DEG_PER_TICK;
-                is_referenced = true;
-                m_is_first_read = true;
-                return;
-            }
-        } else {
-            // Sobald der Schwellwert überschritten wird, Zeitmessung neu starten
-            has_stable_start = false;
-            stable_since_us = 0;
+    // Prüfen, ob Geschwindigkeit unter 10.0 °/s (Betrag, also vorwärts & rückwärts) liegt
+    if (fabsf(velocity) < 10.0f) {
+        if (!has_stable_start) {
+            stable_since_us = now_us;
+            has_stable_start = true;
         }
-        vTaskDelay(pdMS_TO_TICKS(10));
+
+        // 1 Sekunde (1.000.000 µs) ununterbrochen unter dem Schwellwert?
+        if ((now_us - stable_since_us) >= hold_duration_us_) {
+            m_jump_reference_angle_ = angle + 180.0f;
+            is_referenced = true;
+            m_is_first_read = true;
+            return;
+        }
+    } else {
+        // Sobald der Schwellwert überschritten wird, Zeitmessung neu starten
+        has_stable_start = false;
+        stable_since_us = 0;
     }
 }
 

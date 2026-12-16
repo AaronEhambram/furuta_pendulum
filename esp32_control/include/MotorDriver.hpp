@@ -39,13 +39,13 @@ private:
     Config config_;
 
     // angle P controller
-    static constexpr float kp_angle_ = 3.0f; // Proportionaler Faktor
+    static constexpr float kp_angle_ = 6.0f; // Proportionaler Faktor
 
     // velocity PID controller
     float prev_velocity_error_ = 0.0f;
     float integral_error_vel_ = 0.0f;
     float derivative_error_vel_ = 0.0f;
-    static constexpr float kp_vel_ = 0.0004f; // Proportionaler Faktor
+    static constexpr float kp_vel_ = 0.001f; // Proportionaler Faktor
     static constexpr float ki_vel_ = 0.00002f; // Integraler Faktor
     static constexpr float kd_vel_ = 0.0f; // Derivativer Faktor
 
