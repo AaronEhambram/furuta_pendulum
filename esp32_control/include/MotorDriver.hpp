@@ -53,8 +53,8 @@ private:
     float prev_current_error_ = 0.0f;
     float integral_error_current_ = 0.0f;
     float derivative_error_current_ = 0.0f;
-    static constexpr float kp_current_ = 0.14f; // Proportionaler Faktor
-    static constexpr float ki_current_ = 0.004f; // Integraler Faktor
+    static constexpr float kp_current_ = 0.25f; // Proportionaler Faktor
+    static constexpr float ki_current_ = 0.015f; // Integraler Faktor
     static constexpr float kd_current_ = 0.0f; // Derivativer Faktor
 
     // pwm duty

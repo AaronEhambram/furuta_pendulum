@@ -30,10 +30,10 @@ void Controller::computeK()
   // R
   R << 1.0;
   // Q
-  Q.row(0) << 10.0, 0.0, 0.0, 0.0; // 10
-  Q.row(1) << 0.0, 100.0, 0.0, 0.0;
-  Q.row(2) << 0.0, 0.0, 3.0, 0.0; // 3
-  Q.row(3) << 0.0, 0.0, 0.0, 10.0;
+  Q.row(0) << 0.01, 0.0, 0.0, 0.0; // 10
+  Q.row(1) << 0.0, 0.1, 0.0, 0.0;
+  Q.row(2) << 0.0, 0.0, 0.03, 0.0; // 3
+  Q.row(3) << 0.0, 0.0, 0.0, 0.01;
   // A
   A.row(0) << 0.0, 0.0, 1.0, 0.0;
   A.row(1) << 0.0, 0.0, 0.0, 1.0;
@@ -81,6 +81,7 @@ void Controller::computeK()
   P = P_complex.real();
   // 6. Compute K
   K_ = R.inverse() * B.transpose() * P;
+  std::cout << "LQR gain matrix K: " << std::endl << K_ << std::endl;
 }
 
 double Controller::lqrControlLaw()

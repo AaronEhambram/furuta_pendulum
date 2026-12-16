@@ -141,7 +141,7 @@ esp_err_t MotorDriver::setCurrent(const float& target_current, const float& curr
     // Current PID COntroller
     const float error = target_current - current; // current has negative sign!
     integral_error_current_ += error;
-    integral_error_current_ = std::clamp(integral_error_current_, -1.0f/ki_current_, 1.0f/ki_current_); // Anti-Windup für Integralanteil
+    integral_error_current_ = std::clamp(integral_error_current_, -0.25f/ki_current_, 0.25f/ki_current_); // Anti-Windup für Integralanteil
     derivative_error_current_ = error - prev_current_error_;
     prev_current_error_ = error;
 

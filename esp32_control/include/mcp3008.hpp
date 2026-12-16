@@ -33,7 +33,7 @@ private:
 
     float m_zero_current_voltage = 2.5f; // Standard-Offset bei 5V Vref
     float filtered_current_ = 0.0f;
-    float alpha_current_ = 0.25f;
+    float alpha_current_ = 0.12f;
 };
 
 #endif // MCP3008_HPP
