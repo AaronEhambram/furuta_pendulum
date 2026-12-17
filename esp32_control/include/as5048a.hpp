@@ -40,7 +40,7 @@ private:
 
     // Filter für die Winkelgeschwindigkeit (EMA)
     float m_filtered_velocity_deg_s = 0.0f;
-    float m_velocity_alpha = 0.07f; // Glättungsfaktor (0.0 = extrem gefiltert/träge, 1.0 = ungefiltert)
+    float m_velocity_alpha = 0.03f; // Glättungsfaktor (0.0 = extrem gefiltert/träge, 1.0 = ungefiltert)
 
     // reference angle
     float m_jump_reference_angle_ = 0.0f;

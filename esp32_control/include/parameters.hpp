@@ -14,9 +14,10 @@ struct Parameters
   float pendulum_viscouse_friction = 1e-3f;
   float arm_coulomb_friction = 1e-2f;
   float pendulum_coulomb_friction = 1e-3f;
-  float arm_angle_min = -160.0f;
-  float arm_angle_max = 160.0f;
+  float arm_angle_min = -120.0f;
+  float arm_angle_max = 120.0f;
   float max_motor_torque = 0.36;
+  float max_balancing_angle = 15.0f;
 };
 
 #endif // PARAMETERS_HPP

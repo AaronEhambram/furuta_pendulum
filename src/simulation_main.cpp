@@ -48,8 +48,8 @@ void run_simulation(FurutaPendulum &pendulum, Controller &controller)
     {
       maximum_rotation_speed = current_rotation_speed;
     }
-    // std::cout << "Maximum Torque: " << maximum_torque << " Nm, Maximum Rotation Speed: " << maximum_rotation_speed
-    //           << " rad/s" << std::endl;
+    std::cout << "Pendel angle: " << pendulum.getState().pendulum_angle
+              << " rad, Arm angle: " << pendulum.getState().arm_angle << " rad" << std::endl;
     //  sleep for 0.01 seconds to simulate real-time
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }

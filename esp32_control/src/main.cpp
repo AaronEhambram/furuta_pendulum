@@ -145,7 +145,7 @@ State run_refrencing(const float& angle_arm, const float& angle_pendel, const fl
             return State::SwingUp;
         }
         motor.setAngle(0.0f, angle_arm, speed_arm_deg_s, 170.0f);
-        if(fabs(angle_arm) < 1.0f) {
+        if(fabs(angle_arm) < 5.0f) {
             start_position_reached = true;
         }
     }
@@ -166,9 +166,9 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
     const float &tau_c_phi = parameters.arm_coulomb_friction;
     const float &tau_c_theta = parameters.pendulum_coulomb_friction;
 
-    const float phi = angle_arm * M_PI / 180.0f;
+    const float phi = -angle_arm * M_PI / 180.0f;
     const float theta = angle_pendel * M_PI / 180.0f;
-    const float phi_dot = speed_arm_deg_s * M_PI / 180.0f;
+    const float phi_dot = -speed_arm_deg_s * M_PI / 180.0f;
     const float theta_dot = speed_pendel_deg_s * M_PI / 180.0f;
 
     const float phi_min = parameters.arm_angle_min * M_PI / 180.0f;
@@ -194,12 +194,14 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
 
     const float E = 0.5 * Jp * theta_dot * theta_dot + (0.5 * mp + M) * lp * g * (cos_theta - 1.0);
     const float E_desired = 0.0;
-    const float k = 12.0; // Energy gain
-    const float energy_error = E_desired - E;
+    const float k = 10.0; // Energy gain
+    const float energy_error = E - E_desired;
+    const float clamp_value = 1.7;
     const float energy_sign =
-        (energy_error > 0 && energy_error < 1.0) ? 1.0 : ((energy_error < 0 && energy_error > -1.0) ? -1.0 : 0.0);
+        (energy_error > 0 && energy_error < clamp_value) ? clamp_value : ((energy_error < 0 && energy_error > -clamp_value) ? -clamp_value : energy_error);
     float phi_dot_dot_desired = k * energy_sign * theta_dot * cos_theta;
-    const float phi_friction = b_phi * phi_dot + tau_c_phi * (phi_dot > 0 ? 1 : (phi_dot < 0 ? -1 : 0));
+    float phi_friction = b_phi * phi_dot + tau_c_phi * (phi_dot > 0 ? 1 : (phi_dot < 0 ? -1 : 0));
+    phi_friction = 0.0f;
 
     if (phi <= phi_min)
     {
@@ -210,7 +212,8 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
         phi_dot_dot_desired = phi_dot_dot_desired > 0 ? 0 : phi_dot_dot_desired; // Prevent further positive acceleration
     }
 
-    const float theta_friction = b_theta * theta_dot + tau_c_theta * (theta_dot > 0 ? 1 : (theta_dot < 0 ? -1 : 0));
+    float theta_friction = b_theta * theta_dot + tau_c_theta * (theta_dot > 0 ? 1 : (theta_dot < 0 ? -1 : 0));
+    theta_friction = 0.0f;
     float optimal_torque =
         phi_dot_dot_desired * (alpha + beta * sin_sqr_theta - gamma * gamma / beta * cos_sqr_theta) + phi_friction +
         sin_theta * (cos_theta * (gamma * delta / beta + gamma * cos_theta * phi_dot * phi_dot +
@@ -218,12 +221,12 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
                     gamma * theta_dot * theta_dot) -
         gamma / beta * cos_theta * theta_friction;
     
-    optimal_torque = std::clamp(optimal_torque, -parameters.max_motor_torque, parameters.max_motor_torque);
-    optimal_torque = 0.0f;
+    //optimal_torque = std::clamp(optimal_torque, -parameters.max_motor_torque, parameters.max_motor_torque);
+    optimal_torque = -optimal_torque;
     log_data.optimal_torque = optimal_torque;
     motor.setTorque(optimal_torque, current);
 
-    if(fabs(angle_pendel) < 5.0f)
+    if(fabs(angle_pendel) < parameters.max_balancing_angle)
     {
         return State::Balancing;
     }
@@ -232,20 +235,19 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
 
 State run_balancing(const float& angle_arm, const float& angle_pendel, const float& speed_arm_deg_s, const float& speed_pendel_deg_s, const float& current)
 {
-    if(fabs(angle_pendel) > 5.0f)
+    if(fabs(angle_pendel) > parameters.max_balancing_angle)
     {
         return State::SwingUp;
     }
-    const float phi = angle_arm * M_PI / 180.0f;
+    const float phi = -angle_arm * M_PI / 180.0f;
     const float theta = angle_pendel * M_PI / 180.0f;
-    const float phi_dot = speed_arm_deg_s * M_PI / 180.0f;
+    const float phi_dot = -speed_arm_deg_s * M_PI / 180.0f;
     const float theta_dot = speed_pendel_deg_s * M_PI / 180.0f;
 
     // LQR Controller
     // State vector: [phi, theta, phi_dot, theta_dot]
-    static constexpr float K[4] = { -0.04f, -1.27198f, -0.0365128f, -0.169059f };
+    float K[4] = { -0.11f, -4.1f, -0.19f, -0.65f };
     float optimal_torque = (K[0] * phi + K[1] * theta + K[2] * phi_dot + K[3] * theta_dot);
-    optimal_torque = std::clamp(optimal_torque, -parameters.max_motor_torque, parameters.max_motor_torque);
     log_data.optimal_torque = optimal_torque;
     motor.setTorque(optimal_torque, current);
     return State::Balancing;

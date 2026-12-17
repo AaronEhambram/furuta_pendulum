@@ -111,7 +111,7 @@ esp_err_t MotorDriver::setVelocity(const float& target_velocity_deg_s, const flo
     const float error = target_velocity_deg_s - current_velocity_deg_s;
 
     integral_error_vel_ += error;
-    integral_error_vel_ = std::clamp(integral_error_vel_, -0.8f/ki_vel_, 0.8f/ki_vel_); // Anti-Windup für Integralanteil
+    integral_error_vel_ = std::clamp(integral_error_vel_, -0.5f/ki_vel_, 0.5f/ki_vel_); // Anti-Windup für Integralanteil
     derivative_error_vel_ = error - prev_velocity_error_;
     prev_velocity_error_ = error;
 
