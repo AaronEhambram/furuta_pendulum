@@ -187,10 +187,10 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
     const float Jp = (1.0 / 3.0 * mp + M) * lp * lp;
 
     const float E = 0.5 * Jp * theta_dot * theta_dot + (0.5 * mp + M) * lp * g * (cos_theta - 1.0);
-    const float E_desired = 0.02f * ((0.5f * mp + M) * g * lp);
-    const float k = 15.0; // Energy gain
+    const float E_desired = 0.0f * ((0.5f * mp + M) * g * lp);
+    const float k = 12.0; // Energy gain
     const float energy_error = E - E_desired;
-    float energy_gain = std::clamp(energy_error * 2.0f, -1.0f, 1.0f);
+    float energy_gain = std::clamp(energy_error, -1.0f, 1.0f);
     float phi_dot_dot_desired = k * energy_gain * theta_dot * cos_theta;
     float phi_friction = b_phi * phi_dot + tau_c_phi * (phi_dot > 0 ? 1 : (phi_dot < 0 ? -1 : 0));
     phi_friction = 0.0f;
@@ -218,7 +218,7 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
     log_data.optimal_torque = optimal_torque;
     motor.setTorque(optimal_torque, current);
 
-    if(fabs(angle_pendel) < parameters.max_balancing_angle)
+    if(fabs(angle_pendel) < parameters.max_balancing_angle && fabs(speed_pendel_deg_s) < 300.0f)
     {
         encoder_pendel.resetVelocityFilter();
         encoder_arm.resetVelocityFilter();
