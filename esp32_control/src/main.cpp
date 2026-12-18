@@ -174,12 +174,6 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
     const float phi_min = parameters.arm_angle_min * M_PI / 180.0f;
     const float phi_max = parameters.arm_angle_max * M_PI / 180.0f;
 
-    // If the pendulum is close to the upright position and not moving much, apply a small torque to kick it up
-    /*if (fabs(theta - M_PI) < 10 && fabs(theta_dot) < 0.2)
-    {
-        motor.setTorque(0.3f, current);
-    }*/
-
     const float sin_theta = sin(theta);
     const float cos_theta = cos(theta);
     const float sin_sqr_theta = sin_theta * sin_theta;
@@ -193,13 +187,11 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
     const float Jp = (1.0 / 3.0 * mp + M) * lp * lp;
 
     const float E = 0.5 * Jp * theta_dot * theta_dot + (0.5 * mp + M) * lp * g * (cos_theta - 1.0);
-    const float E_desired = 0.0;
-    const float k = 10.0; // Energy gain
+    const float E_desired = 0.02f * ((0.5f * mp + M) * g * lp);
+    const float k = 15.0; // Energy gain
     const float energy_error = E - E_desired;
-    const float clamp_value = 1.7;
-    const float energy_sign =
-        (energy_error > 0 && energy_error < clamp_value) ? clamp_value : ((energy_error < 0 && energy_error > -clamp_value) ? -clamp_value : energy_error);
-    float phi_dot_dot_desired = k * energy_sign * theta_dot * cos_theta;
+    float energy_gain = std::clamp(energy_error * 2.0f, -1.0f, 1.0f);
+    float phi_dot_dot_desired = k * energy_gain * theta_dot * cos_theta;
     float phi_friction = b_phi * phi_dot + tau_c_phi * (phi_dot > 0 ? 1 : (phi_dot < 0 ? -1 : 0));
     phi_friction = 0.0f;
 
@@ -221,13 +213,15 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
                     gamma * theta_dot * theta_dot) -
         gamma / beta * cos_theta * theta_friction;
     
-    //optimal_torque = std::clamp(optimal_torque, -parameters.max_motor_torque, parameters.max_motor_torque);
+    optimal_torque = std::clamp(optimal_torque, -parameters.max_motor_torque, parameters.max_motor_torque);
     optimal_torque = -optimal_torque;
     log_data.optimal_torque = optimal_torque;
     motor.setTorque(optimal_torque, current);
 
     if(fabs(angle_pendel) < parameters.max_balancing_angle)
     {
+        encoder_pendel.resetVelocityFilter();
+        encoder_arm.resetVelocityFilter();
         return State::Balancing;
     }
     return State::SwingUp;

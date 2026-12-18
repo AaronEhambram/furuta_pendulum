@@ -23,6 +23,11 @@ public:
     void setAngleJumpReference(std::optional<float> ref_angle = std::nullopt, const float& angle = 0.0f, const float& velocity = 0.0f);
 
     bool isReferenced() const;
+    void resetVelocityFilter() {
+        m_filtered_velocity_deg_s = 0.0f;
+        m_last_velocity_deg_s = 0.0f;
+        m_is_first_read = true;
+    }
 
 private:
     gpio_num_t m_miso;
