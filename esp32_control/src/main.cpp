@@ -11,6 +11,7 @@
 #include <math.h>
 #include "parameters.hpp"
 #include <algorithm>
+#include "softap.hpp"
 
 static const char *TAG = "MAIN";
 
@@ -88,7 +89,22 @@ void init() {
 }
 
 void log_task(void *pvParameters) {
+    uint32_t seq = 0;
     while (1) {
+        TelemetrySnapshot snap{
+            .seq = ++seq,
+            .uptime_ms = static_cast<uint32_t>(esp_log_timestamp()),
+            .angle_pendel = log_data.angle_pendel.load(),
+            .pendel_speed_deg_s = log_data.pendel_speed_deg_s.load(),
+            .angle_arm = log_data.angle_arm.load(),
+            .arm_speed_deg_s = log_data.arm_speed_deg_s.load(),
+            .current = log_data.current.load(),
+            .motor_pwm_duty = log_data.motor_pwm_duty.load(),
+            .optimal_torque = log_data.optimal_torque.load(),
+            .state = log_data.state.load(),
+        };
+        telemetry_ap::publish(snap);
+
         ESP_LOGI(TAG, "Logging: Pendelwinkel: %.2f°, Pendelgeschwindigkeit: %.2f°/s, Armwinkel: %.2f°, Armgeschwindigkeit: %.2f°/s, Motorstrom: %.2f A, Motor PWM: %.2f, Zustand: %s, Moment: %.2f",
                  log_data.angle_pendel.load(),
                  log_data.pendel_speed_deg_s.load(),
@@ -98,7 +114,7 @@ void log_task(void *pvParameters) {
                  log_data.motor_pwm_duty.load(),
                  toString(log_data.state.load()),
                  log_data.optimal_torque.load());
-        vTaskDelay(pdMS_TO_TICKS(100)); // Log alle 10Hz
+        vTaskDelay(pdMS_TO_TICKS(33)); // Log alle 30Hz
     }
 }
 
@@ -295,10 +311,11 @@ extern "C" void app_main(void) {
         1                     // Core 1 zuordnen
     );
 
+    telemetry_ap::start("Furuta-Pendel-AP", "");
     xTaskCreatePinnedToCore(
         log_task,
         "log_task",
-        4096,
+        6144,
         NULL,
         2,                    // Priorität (niedrig)
         NULL,
