@@ -7,6 +7,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -19,13 +20,91 @@ namespace {
 
 constexpr const char* TAG = "TELEMETRY_AP";
 constexpr int MAX_WS_CLIENTS = 4;
+constexpr int MAX_FD_TRACKED = 16;
+constexpr int MAX_FD_FAILURES = 1;
+constexpr TickType_t TX_MIN_INTERVAL = pdMS_TO_TICKS(33); // ~30 Hz max Broadcast
 
 httpd_handle_t s_server = nullptr;
 esp_netif_t* s_ap_netif = nullptr;
 SemaphoreHandle_t s_mutex = nullptr;
+TaskHandle_t s_tx_task = nullptr;
+volatile bool s_tx_stop = false;
 
+portMUX_TYPE s_tx_mux = portMUX_INITIALIZER_UNLOCKED;
 TelemetrySnapshot s_latest{};
 bool s_has_frame = false;
+bool s_tx_dirty = false;
+
+#pragma pack(push, 1)
+struct WireFrame {
+    uint32_t seq;
+    uint32_t uptime_ms;
+    float angle_pendel;
+    float pendel_speed_deg_s;
+    float angle_arm;
+    float arm_speed_deg_s;
+    float current;
+    float motor_pwm_duty;
+    float optimal_torque;
+    uint8_t state;
+};
+#pragma pack(pop)
+static_assert(sizeof(WireFrame) == 37, "WireFrame muss exakt 37 Bytes groß sein");
+
+WireFrame s_tx_frame{};
+
+struct FdErrorEntry {
+    int fd = -1;
+    int fails = 0;
+};
+FdErrorEntry s_fd_errors[MAX_FD_TRACKED]{};
+
+int get_fd_fails(int fd) {
+    for (const auto& e : s_fd_errors) {
+        if (e.fd == fd) return e.fails;
+    }
+    return 0;
+}
+
+void inc_fd_fails(int fd) {
+    int free_slot = -1;
+    for (int i = 0; i < MAX_FD_TRACKED; ++i) {
+        if (s_fd_errors[i].fd == fd) {
+            s_fd_errors[i].fails++;
+            return;
+        }
+        if (free_slot < 0 && s_fd_errors[i].fd < 0) {
+            free_slot = i;
+        }
+    }
+    if (free_slot >= 0) {
+        s_fd_errors[free_slot] = {fd, 1};
+    }
+}
+
+void clear_fd_fails(int fd) {
+    for (auto& e : s_fd_errors) {
+        if (e.fd == fd) {
+            e.fd = -1;
+            e.fails = 0;
+        }
+    }
+}
+
+WireFrame to_wire_frame(const TelemetrySnapshot& snap) {
+    return WireFrame{
+        snap.seq,
+        snap.uptime_ms,
+        snap.angle_pendel,
+        snap.pendel_speed_deg_s,
+        snap.angle_arm,
+        snap.arm_speed_deg_s,
+        snap.current,
+        snap.motor_pwm_duty,
+        snap.optimal_torque,
+        static_cast<uint8_t>(snap.state),
+    };
+}
 
 static const char INDEX_HTML[] = R"HTML(<!doctype html>
 <html lang="de">
@@ -444,9 +523,9 @@ function createAutoScaler(minSpan, symmetricZero = false, smoothAlpha = 0.18) {
   };
 }
 
-const scaleAngle   = createAutoScaler(20, true);   // mindestens ±10°, symmetrisch um 0
-const scaleSpeed   = createAutoScaler(100, true);  // mindestens ±50°/s, symmetrisch um 0
-const scaleCurrent = createAutoScaler(0.5, true);  // mindestens ±0.25 A, symmetrisch um 0
+const scaleAngle   = createAutoScaler(20, true);
+const scaleSpeed   = createAutoScaler(100, true);
+const scaleCurrent = createAutoScaler(0.5, true);
 
 function formatRange(minV, maxV, unit) {
   const prec = Math.max(Math.abs(minV), Math.abs(maxV)) < 2 ? 2 : 0;
@@ -462,7 +541,6 @@ function drawSeriesAuto(canvas, labelEl, unit, scaler, seriesList) {
   const span = Math.max(1e-6, maxV - minV);
   if (labelEl) labelEl.textContent = formatRange(minV, maxV, unit);
 
-  // Null-Linie, falls 0 im Bereich liegt
   if (minV < 0 && maxV > 0) {
     const zeroY = h * (maxV / span);
     ctx.strokeStyle = '#263244';
@@ -518,43 +596,76 @@ requestAnimationFrame(frameLoop);
 </body>
 </html>)HTML";
 
-#pragma pack(push, 1)
-struct WireFrame {
-    uint32_t seq;
-    uint32_t uptime_ms;
-    float angle_pendel;
-    float pendel_speed_deg_s;
-    float angle_arm;
-    float arm_speed_deg_s;
-    float current;
-    float motor_pwm_duty;
-    float optimal_torque;
-    uint8_t state;
-};
-#pragma pack(pop)
-static_assert(sizeof(WireFrame) == 37, "WireFrame muss exakt 37 Bytes groß sein");
+void ws_tx_task(void* /*arg*/) {
+    TickType_t last_send = 0;
 
-struct AsyncSendArg {
-    httpd_handle_t hd;
-    int fd;
-    WireFrame frame;
-};
+    while (!s_tx_stop) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
+        if (s_tx_stop) break;
 
-void ws_async_send_worker(void* arg) {
-    auto* job = static_cast<AsyncSendArg*>(arg);
+        const TickType_t now = xTaskGetTickCount();
+        if (last_send != 0 && (now - last_send) < TX_MIN_INTERVAL) {
+            vTaskDelay(TX_MIN_INTERVAL - (now - last_send));
+        }
 
-    if (job->hd && httpd_ws_get_fd_info(job->hd, job->fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
+        WireFrame frame{};
+        bool have_frame = false;
+
+        portENTER_CRITICAL(&s_tx_mux);
+        if (s_tx_dirty) {
+            frame = s_tx_frame;
+            s_tx_dirty = false;
+            have_frame = true;
+        }
+        portEXIT_CRITICAL(&s_tx_mux);
+
+        if (!have_frame) continue;
+
+        httpd_handle_t server = nullptr;
+        if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+            server = s_server;
+            xSemaphoreGive(s_mutex);
+        }
+        if (!server) continue;
+
+        size_t client_count = MAX_FD_TRACKED;
+        int client_fds[MAX_FD_TRACKED]{};
+        if (httpd_get_client_list(server, &client_count, client_fds) != ESP_OK) {
+            continue;
+        }
+
         httpd_ws_frame_t pkt{};
         pkt.type = HTTPD_WS_TYPE_BINARY;
-        pkt.payload = reinterpret_cast<uint8_t*>(&job->frame);
+        pkt.payload = reinterpret_cast<uint8_t*>(&frame);
         pkt.len = sizeof(WireFrame);
 
-        const esp_err_t err = httpd_ws_send_frame_async(job->hd, job->fd, &pkt);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "WS send fehlgeschlagen (fd=%d): %s", job->fd, esp_err_to_name(err));
+        for (size_t i = 0; i < client_count; ++i) {
+            const int fd = client_fds[i];
+            if (fd < 0) continue;
+            if (httpd_ws_get_fd_info(server, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+                continue;
+            }
+
+            const esp_err_t err = httpd_ws_send_frame_async(server, fd, &pkt);
+            if (err == ESP_OK) {
+                clear_fd_fails(fd);
+            } else {
+                inc_fd_fails(fd);
+                const int fails = get_fd_fails(fd);
+                ESP_LOGW(TAG, "WS send fehlgeschlagen (fd=%d, fails=%d): %s",
+                         fd, fails, esp_err_to_name(err));
+                if (fails >= MAX_FD_FAILURES) {
+                    httpd_sess_trigger_close(server, fd);
+                    clear_fd_fails(fd);
+                }
+            }
         }
+
+        last_send = xTaskGetTickCount();
     }
-    delete job;
+
+    s_tx_task = nullptr;
+    vTaskDelete(nullptr);
 }
 
 esp_err_t root_handler(httpd_req_t* req) {
@@ -567,6 +678,7 @@ esp_err_t ws_handler(httpd_req_t* req) {
     const int sockfd = httpd_req_to_sockfd(req);
 
     if (req->method == HTTP_GET) {
+        clear_fd_fails(sockfd);
         ESP_LOGI(TAG, "WS Client verbunden (fd=%d)", sockfd);
         return ESP_OK;
     }
@@ -575,11 +687,15 @@ esp_err_t ws_handler(httpd_req_t* req) {
     const esp_err_t ret = httpd_ws_recv_frame(req, &frame, 0);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "WS recv fehlgeschlagen (fd=%d): %s", sockfd, esp_err_to_name(ret));
+        clear_fd_fails(sockfd);
         return ret;
     }
 
     if (frame.type == HTTPD_WS_TYPE_CLOSE) {
         ESP_LOGI(TAG, "WS Client geschlossen (fd=%d)", sockfd);
+        clear_fd_fails(sockfd);
+        httpd_sess_trigger_close(req->handle, sockfd);
+        return ESP_OK;
     }
     return ESP_OK;
 }
@@ -675,13 +791,29 @@ esp_err_t start(const char* ssid, const char* password, uint8_t channel, uint8_t
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_server = server;
+    s_tx_stop = false;
     xSemaphoreGive(s_mutex);
+
+    if (!s_tx_task) {
+        BaseType_t ok = xTaskCreatePinnedToCore(
+            ws_tx_task, "ws_tx_task", 4096, nullptr, 3, &s_tx_task, 0);
+        if (ok != pdPASS) {
+            ESP_LOGE(TAG, "ws_tx_task konnte nicht gestartet werden");
+            return ESP_ERR_NO_MEM;
+        }
+    }
 
     ESP_LOGI(TAG, "SoftAP '%s' aktiv. Browser: http://192.168.4.1/", ssid);
     return ESP_OK;
 }
 
 void stop() {
+    s_tx_stop = true;
+    TaskHandle_t tx = s_tx_task;
+    if (tx) {
+        xTaskNotifyGive(tx);
+    }
+
     httpd_handle_t server = nullptr;
     if (s_mutex) {
         xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -703,46 +835,18 @@ void stop() {
 void publish(const TelemetrySnapshot& snap) {
     if (!s_mutex) return;
 
-    httpd_handle_t server = nullptr;
-    if (xSemaphoreTake(s_mutex, 0) != pdTRUE) return;
-    server = s_server;
+    WireFrame wf = to_wire_frame(snap);
+
+    portENTER_CRITICAL(&s_tx_mux);
     s_latest = snap;
     s_has_frame = true;
-    xSemaphoreGive(s_mutex);
+    s_tx_frame = wf;
+    s_tx_dirty = true;
+    TaskHandle_t tx = s_tx_task;
+    portEXIT_CRITICAL(&s_tx_mux);
 
-    if (!server) return;
-
-    size_t client_count = MAX_WS_CLIENTS * 2;
-    int client_fds[MAX_WS_CLIENTS * 2]{};
-    if (httpd_get_client_list(server, &client_count, client_fds) != ESP_OK) {
-        return;
-    }
-
-    WireFrame wf{
-        snap.seq,
-        snap.uptime_ms,
-        snap.angle_pendel,
-        snap.pendel_speed_deg_s,
-        snap.angle_arm,
-        snap.arm_speed_deg_s,
-        snap.current,
-        snap.motor_pwm_duty,
-        snap.optimal_torque,
-        static_cast<uint8_t>(snap.state),
-    };
-
-    for (size_t i = 0; i < client_count; ++i) {
-        const int fd = client_fds[i];
-        if (fd < 0) continue;
-        if (httpd_ws_get_fd_info(server, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
-            continue;
-        }
-
-        auto* job = new (std::nothrow) AsyncSendArg{server, fd, wf};
-        if (!job) break;
-        if (httpd_queue_work(server, ws_async_send_worker, job) != ESP_OK) {
-            delete job;
-        }
+    if (tx) {
+        xTaskNotifyGive(tx);
     }
 }
 
