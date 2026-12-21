@@ -311,7 +311,7 @@ extern "C" void app_main(void) {
         1                     // Core 1 zuordnen
     );
 
-    telemetry_ap::start("Furuta-Pendel-AP", "");
+    telemetry_ap::start("Pendel", "");
     xTaskCreatePinnedToCore(
         log_task,
         "log_task",

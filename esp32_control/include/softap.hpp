@@ -19,10 +19,11 @@ struct TelemetrySnapshot {
 
 namespace telemetry_ap {
 
-esp_err_t start(const char* ssid = "Furuta-AP",
+esp_err_t start(const char* ssid = "Pendel",
                 const char* password = "", // leer = offen (sonst >= 8 Zeichen)
                 uint8_t channel = 6,
-                uint8_t max_conn = 4);
+                uint8_t max_conn = 4,
+                const char* hostname = "pendel");
 
 void stop();
 

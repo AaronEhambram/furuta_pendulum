@@ -14,6 +14,7 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "mdns.h"
 #include "nvs_flash.h"
 
 namespace {
@@ -29,6 +30,7 @@ esp_netif_t* s_ap_netif = nullptr;
 SemaphoreHandle_t s_mutex = nullptr;
 TaskHandle_t s_tx_task = nullptr;
 volatile bool s_tx_stop = false;
+bool s_mdns_started = false;
 
 portMUX_TYPE s_tx_mux = portMUX_INITIALIZER_UNLOCKED;
 TelemetrySnapshot s_latest{};
@@ -104,6 +106,29 @@ WireFrame to_wire_frame(const TelemetrySnapshot& snap) {
         snap.optimal_torque,
         static_cast<uint8_t>(snap.state),
     };
+}
+
+esp_err_t start_mdns(const char* hostname) {
+    const char* host = (hostname && hostname[0] != '\0') ? hostname : "pendel";
+
+    esp_err_t err = mdns_init();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mdns_init fehlgeschlagen: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = mdns_hostname_set(host);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mdns_hostname_set fehlgeschlagen: %s", esp_err_to_name(err));
+        mdns_free();
+        return err;
+    }
+
+    mdns_instance_name_set("Furuta Pendel Telemetrie");
+    mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
+    s_mdns_started = true;
+    ESP_LOGI(TAG, "mDNS aktiv: http://%s.local/", host);
+    return ESP_OK;
 }
 
 static const char INDEX_HTML[] = R"HTML(<!doctype html>
@@ -714,7 +739,11 @@ void wifi_event_handler(void*, esp_event_base_t base, int32_t id, void* data) {
 
 namespace telemetry_ap {
 
-esp_err_t start(const char* ssid, const char* password, uint8_t channel, uint8_t max_conn) {
+esp_err_t start(const char* ssid,
+                const char* password,
+                uint8_t channel,
+                uint8_t max_conn,
+                const char* hostname) {
     if (!s_mutex) {
         s_mutex = xSemaphoreCreateMutex();
         if (!s_mutex) return ESP_ERR_NO_MEM;
@@ -758,6 +787,9 @@ esp_err_t start(const char* ssid, const char* password, uint8_t channel, uint8_t
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
+
+    // mDNS nach AP-Start registrieren (nicht fatal, falls Komponente fehlt)
+    start_mdns(hostname);
 
     httpd_config_t http_cfg = HTTPD_DEFAULT_CONFIG();
     http_cfg.core_id = 0;
@@ -803,7 +835,8 @@ esp_err_t start(const char* ssid, const char* password, uint8_t channel, uint8_t
         }
     }
 
-    ESP_LOGI(TAG, "SoftAP '%s' aktiv. Browser: http://192.168.4.1/", ssid);
+    ESP_LOGI(TAG, "SoftAP '%s' aktiv. Browser: http://192.168.4.1/ oder http://%s.local/",
+             ssid, (hostname && hostname[0] != '\0') ? hostname : "pendel");
     return ESP_OK;
 }
 
@@ -824,6 +857,12 @@ void stop() {
     if (server) {
         httpd_stop(server);
     }
+
+    if (s_mdns_started) {
+        mdns_free();
+        s_mdns_started = false;
+    }
+
     esp_wifi_stop();
     esp_wifi_deinit();
     if (s_mutex) {
