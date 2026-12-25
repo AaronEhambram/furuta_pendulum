@@ -205,7 +205,7 @@ State run_swing_up(const float& angle_arm, const float& angle_pendel, const floa
 
     const float E = 0.5 * Jp * theta_dot * theta_dot + (0.5 * mp + M) * lp * g * (cos_theta - 1.0);
     const float E_desired = 0.0f * ((0.5f * mp + M) * g * lp);
-    const float k = 12.0; // Energy gain
+    const float k = 18.0; // Energy gain
     const float energy_error = E - E_desired;
     float energy_gain = std::clamp(energy_error, -1.0f, 1.0f);
     float phi_dot_dot_desired = k * energy_gain * theta_dot * cos_theta;
@@ -257,7 +257,7 @@ State run_balancing(const float& angle_arm, const float& angle_pendel, const flo
 
     // LQR Controller
     // State vector: [phi, theta, phi_dot, theta_dot]
-    float K[4] = { -0.11f, -4.1f, -0.19f, -0.65f };
+    float K[4] = { -0.11f, -2.9f, -0.19f, -0.7f };
     float optimal_torque = (K[0] * phi + K[1] * theta + K[2] * phi_dot + K[3] * theta_dot);
     log_data.optimal_torque = optimal_torque;
     motor.setTorque(optimal_torque, current);
