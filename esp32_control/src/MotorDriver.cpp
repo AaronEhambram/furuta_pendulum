@@ -12,18 +12,30 @@ MotorDriver::MotorDriver(const Config& config)
 MotorDriver::~MotorDriver() {}
 
 esp_err_t MotorDriver::init() {
-    // 1. Enable-Pins konfigurieren
+    // 1. Enable-Pins konfigurieren und sofort auf LOW (gesperrt) halten
     gpio_config_t io_conf = {};
     io_conf.intr_type = GPIO_INTR_DISABLE;
     io_conf.mode = GPIO_MODE_OUTPUT;
     io_conf.pin_bit_mask = (1ULL << config_.pin_r_en) | (1ULL << config_.pin_l_en);
-    io_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    io_conf.pull_down_en = GPIO_PULLDOWN_ENABLE; // schwacher Schutz gegen Floating
     io_conf.pull_up_en = GPIO_PULLUP_DISABLE;
-    gpio_config(&io_conf);
+    ESP_ERROR_CHECK(gpio_config(&io_conf));
 
-    // Treiber aktivieren
-    gpio_set_level(config_.pin_r_en, 1);
-    gpio_set_level(config_.pin_l_en, 1);
+    // Treiber zuerst deaktivieren
+    gpio_set_level(config_.pin_r_en, 0);
+    gpio_set_level(config_.pin_l_en, 0);
+
+    // 1b. PWM-Pins vor LEDC-Setup sauber auf LOW ziehen
+    gpio_config_t pwm_conf = {};
+    pwm_conf.intr_type = GPIO_INTR_DISABLE;
+    pwm_conf.mode = GPIO_MODE_OUTPUT;
+    pwm_conf.pin_bit_mask = (1ULL << config_.pin_rpwm) | (1ULL << config_.pin_lpwm);
+    pwm_conf.pull_down_en = GPIO_PULLDOWN_ENABLE;
+    pwm_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+    ESP_ERROR_CHECK(gpio_config(&pwm_conf));
+
+    gpio_set_level(config_.pin_rpwm, 0);
+    gpio_set_level(config_.pin_lpwm, 0);
 
     // 2. LEDC Timer Konfiguration
     ledc_timer_config_t ledc_timer = {
@@ -65,6 +77,13 @@ esp_err_t MotorDriver::init() {
         .deconfigure      = false
     };
     ESP_ERROR_CHECK(ledc_channel_config(&ledc_ch_l));
+
+    // Duty explizit auf 0 setzen, solange Treiber noch aus ist
+    setPwm(0.0f);
+
+    // 3. Treiber erst jetzt aktivieren (oder auslagern in setEnabled(true) vor Referencing)
+    gpio_set_level(config_.pin_r_en, 1);
+    gpio_set_level(config_.pin_l_en, 1);
 
     ESP_LOGI(TAG, "MotorDriver erfolgreich initialisiert.");
     return ESP_OK;

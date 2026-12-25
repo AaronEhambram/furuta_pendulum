@@ -26,7 +26,7 @@ MotorDriver::Config config = {
         .pin_rpwm = GPIO_NUM_25,
         .pin_lpwm = GPIO_NUM_26,
         .pin_r_en = GPIO_NUM_27,
-        .pin_l_en = GPIO_NUM_14,
+        .pin_l_en = GPIO_NUM_13,
         .timer = LEDC_TIMER_0,
         .ch_r = LEDC_CHANNEL_0,
         .ch_l = LEDC_CHANNEL_1,
@@ -127,6 +127,7 @@ State run_refrencing(const float& angle_arm, const float& angle_pendel, const fl
     // referenziere Pendel
     if(!encoder_pendel.isReferenced())
     {
+        motor.setPwm(0.0f);
         encoder_pendel.setAngleJumpReference(std::nullopt, angle_pendel, speed_pendel_deg_s);
         return State::Referencing;
     }
@@ -300,7 +301,7 @@ void control_task(void *pvParameters) {
 
 extern "C" void app_main(void) {
     init();
-
+    motor.setPwm(0.0f);
     xTaskCreatePinnedToCore(
         control_task,
         "control_task",
